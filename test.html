@@ -160,6 +160,7 @@ import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {unzipSync} from 'fflate';
 import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 
 const $ = id => document.getElementById(id);
 const say = (t, err) => { const s = $('status'); s.textContent = t; s.classList.toggle('err', !!err); const o = $('ovMsg'); if (o && inAR) o.textContent = t; };
@@ -183,8 +184,10 @@ const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.target.set(0, 0.1, 0);
 
-scene.add(new THREE.HemisphereLight(0xffffff, 0x5a5a66, 2.2));
-const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.9;
+scene.add(new THREE.HemisphereLight(0xffffff, 0x5a5a66, 0.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6);
 sun.castShadow = true;
 sun.shadow.mapSize.set(1024, 1024);
 scene.add(sun, sun.target);
@@ -447,13 +450,13 @@ function makePS5(stand){
   core.position.z = -mm(4); c.add(core);
   const seam = z => 8 + 26 * (z + hd) / D + 6 * Math.sin(Math.PI * (z + hd) / D);
   const left = [], right = [];
-  for (let z = -hd; z <= hd + 0.1; z += 12) { left.push([seam(z) - 1.2, z]); right.push([seam(z) + 1.2, z]); }
+  for (let z = -hd; z <= hd + 0.1; z += 12) { left.push([seam(z) - 1.6, z]); right.push([seam(z) + 1.6, z]); }
   const capL = [[-hw + 8, -hd + 8], ...left.slice(1, -1), [-hw + 8, hd - 8]];
   const capR = [...right.slice(1, -1), [hw - 8, hd - 8], [hw - 8, -hd + 8]];
   const zf = p => p.map(([x, z]) => [x, z]);
-  const top1 = extrudePlan([[-hw + 8, -hd + 8], [left[0][0], -hd + 8], ...left.slice(1, -1), [left[left.length - 1][0], hd - 8], [-hw + 8, hd - 8]], 12, 8, MAT.matte);
-  const top2 = extrudePlan([[right[0][0], -hd + 8], [hw - 8, -hd + 8], [hw - 8, hd - 8], [right[right.length - 1][0], hd - 8], ...right.slice(1, -1).reverse()], 12, 8, MAT.gloss);
-  top1.position.y = top2.position.y = mm(56); c.add(top1, top2);
+  const top1 = extrudePlan([[-hw + 8, -hd + 8], [left[0][0], -hd + 8], ...left.slice(1, -1), [left[left.length - 1][0], hd - 8], [-hw + 8, hd - 8]], 14, 8, MAT.matte);
+  const top2 = extrudePlan([[right[0][0], -hd + 8], [hw - 8, -hd + 8], [hw - 8, hd - 8], [right[right.length - 1][0], hd - 8], ...right.slice(1, -1).reverse()], 14, 8, MAT.gloss);
+  top1.position.y = top2.position.y = mm(54); c.add(top1, top2);
   c.add(box(mm(150), mm(2.2), mm(1.5), mm(0.7), MAT.light, mm(-95), mm(59), mm(hd - 11.8)));
   c.add(box(mm(105), mm(2.4), mm(3), mm(1), MAT.hole, mm(-112), mm(12), mm(hd - 0.8)));
   for (const x of [-150, -137]) c.add(box(mm(8.5), mm(3.2), mm(2), mm(1.4), MAT.hole, mm(x), mm(41), mm(hd - 12.6)));
@@ -602,6 +605,7 @@ function camView(v){
   camera.position.copy(t).add(new THREE.Vector3(...dir).normalize().multiplyScalar(r));
   controls.target.copy(t); camera.near = r / 200; camera.far = r * 50; camera.updateProjectionMatrix();
   grid.visible = qs.get('grid') === '1';
+  if (qs.get('bg')) scene.background = new THREE.Color('#' + qs.get('bg'));
   $('dims').style.display = $('status').style.display = 'none';
 }
 function buildOnly(which){
