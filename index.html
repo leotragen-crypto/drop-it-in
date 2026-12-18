@@ -1,0 +1,659 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Drop it in - AR model placer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#15171c;--panel:#1f2229;--line:#343844;--ink:#f1efe9;--mute:#a7abb6;--acc:#f2b231;--accInk:#2a1d00;--err:#ff7a6b}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Sora,system-ui,sans-serif;overflow-x:clip}
+h1{font-size:clamp(32px,5vw,48px);line-height:1.05;margin:0;font-weight:800}
+h2{font-size:17px;margin:0 0 10px;font-weight:600}
+p{margin:0}
+button,input,select{font:inherit;font-size:16px;color:var(--ink)}
+button{min-height:44px;border-radius:10px;border:1px solid var(--line);background:#2a2e37;padding:0 16px;cursor:pointer}
+button:hover{border-color:var(--mute)}button:disabled{opacity:.45;cursor:not-allowed}
+input,select{min-height:44px;width:100%;border-radius:10px;border:1px solid var(--line);background:#121419;padding:0 12px}
+input[type=file]{padding:9px 12px}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+<script type="importmap">
+{"imports":{
+"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+"three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+"fflate":"https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js"}}
+</script>
+</head>
+<body>
+
+<style>
+header{padding:28px 20px 18px;max-width:1240px;margin:0 auto;display:flex;flex-wrap:wrap;gap:8px 24px;align-items:end;justify-content:space-between}
+header p{color:var(--mute);max-width:560px}
+main{max-width:1240px;margin:0 auto;padding:0 20px 40px;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:20px}
+@media(max-width:860px){main{grid-template-columns:minmax(0,1fr)}}
+#stage{position:relative;border-radius:18px;overflow:hidden;background:#0d0f13;min-height:420px;aspect-ratio:4/3;border:1px solid var(--line)}
+#view{position:absolute;inset:0}
+#view canvas{display:block;width:100%;height:100%}
+#status{position:absolute;left:14px;right:14px;bottom:14px;background:#000a;border-radius:10px;padding:8px 12px;font-size:14px}
+#status.err{color:var(--err)}
+#dims{position:absolute;top:14px;left:14px;background:var(--acc);color:var(--accInk);font-weight:600;border-radius:999px;padding:4px 12px;font-size:14px}
+#dims:empty{display:none}
+#empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:var(--mute);padding:24px;pointer-events:none}
+</style>
+<header>
+  <h1>Drop it in</h1>
+  <p>Load any 3D model, then put it in your room in mixed reality and drag it around. Made for the Meta Quest 3 browser, and it also works on Android phones that support AR.</p>
+</header>
+<main>
+  <section id="stage" aria-label="Model preview">
+    <div id="view"></div>
+    <div id="empty">Load a model to preview it here.<br>Drag to spin it, and pinch or scroll to zoom.</div>
+    <div id="dims"></div>
+    <div id="status" role="status">Ready. Pick a model on the right.</div>
+  </section>
+
+<style>
+aside{display:grid;gap:14px;align-content:start}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px;display:grid;gap:10px}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1 1 140px}
+.hint{font-size:13px;color:var(--mute)}
+.hint a{color:var(--acc)}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips button{min-height:36px;border-radius:999px;font-size:14px;padding:0 12px}
+#ar{background:var(--acc);color:var(--accInk);border:0;font-weight:800;font-size:18px;min-height:56px}
+ul.keys{margin:0;padding-left:18px;font-size:14px;color:var(--mute);display:grid;gap:4px}
+ul.keys b{color:var(--ink);font-weight:600}
+label{font-size:14px;color:var(--mute);display:grid;gap:4px}
+#arCard{order:-1}details summary{cursor:pointer;list-style:none}details summary::-webkit-details-marker{display:none}details summary h2{display:inline;margin:0}details summary::after{content:" +";color:var(--acc);font-weight:800}details[open] summary::after{content:" −"}
+</style>
+  <aside>
+    <div class="card">
+      <h2>What to show</h2>
+      <p class="hint">A real-size PS5 Slim with two controllers is already loaded. You can change it here, or press B or Y in AR to swap the controllers.</p>
+      <div class="row">
+        <select id="conPose" aria-label="Console position">
+          <option value="flat">Console lying flat</option>
+          <option value="stand">Console standing on its stand</option>
+        </select>
+        <select id="padSet" aria-label="Controller colours">
+          <option value="ww">Two white controllers</option>
+          <option value="wb">White and black controllers</option>
+        </select>
+      </div>
+      <button id="setGo">Reset the PS5 set</button>
+    </div>
+
+    <details class="card">
+      <summary><h2>Load a different model</h2></summary>
+      <label>Sketchfab link
+        <input id="sfLink" placeholder="https://sketchfab.com/3d-models/...">
+      </label>
+      <label>Your Sketchfab API token
+        <input id="sfToken" type="password" autocomplete="off" placeholder="Paste once, it's remembered on this device">
+      </label>
+      <button id="sfGo">Load from Sketchfab</button>
+      <p class="hint">Only works for models with a Download button. Find your token under Sketchfab, Settings, then <a href="https://sketchfab.com/settings/password">Password &amp; API</a>.</p>
+      <label>Or open a file (.glb, .gltf or a Sketchfab .zip)
+        <input id="file" type="file" accept=".glb,.gltf,.zip,model/gltf-binary,model/gltf+json,application/zip">
+      </label>
+      <div class="row">
+        <input id="url" placeholder="Or a direct link to a .glb file">
+        <button id="urlGo" style="flex:0 0 auto">Load</button>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><h2>Change the size</h2></summary>
+      <div class="row">
+        <select id="mode" aria-label="Size mode">
+          <option value="long">Longest side is</option>
+          <option value="height">Height is</option>
+          <option value="native">Use the model's own size</option>
+        </select>
+        <input id="cm" type="number" min="1" step="0.5" value="36" aria-label="Size in centimetres" style="flex:0 1 110px">
+      </div>
+      <div class="chips" id="chips"></div>
+      <p class="hint">The PS5 set is already real size. Sketchfab models rarely are, so set the real measurement here. In AR you can still resize with the thumbstick.</p>
+    </details>
+
+    <div class="card" id="arCard">
+      <h2>Press Enter AR, then point and pull the trigger</h2>
+      <button id="ar" disabled>Checking for AR…</button>
+      <ul class="keys">
+        <li><b>Aim at a table or the floor and pull the trigger</b> (or pinch) to place it</li>
+        <li><b>Hold the trigger or pinch and move</b> to drag it somewhere else</li>
+        <li><b>Point at one piece</b>, like a controller, to grab just that piece. Point at empty space to move the whole set</li>
+        <li>If there's no surface under it, it <b>floats in mid-air</b> where you leave it</li>
+        <li><b>Thumbstick left and right</b> rotates it</li>
+        <li><b>Thumbstick up and down</b> makes it bigger or smaller</li>
+        <li><b>B or Y</b> swaps between two white and white and black controllers</li>
+        <li><b>A or X</b> resets the size and turns it to face you</li>
+        <li><b>Meta button</b> exits AR</li>
+      </ul>
+      <p class="hint">On Quest, run Space Setup first so it knows where your tables and floor are.</p>
+    </div>
+  </aside>
+</main>
+
+<style>
+#overlay{display:none;position:fixed;inset:auto 0 0 0;padding:16px;gap:8px;justify-content:center;flex-wrap:wrap}
+#overlay.on{display:flex}
+#overlay button{background:#000b;color:#fff;border-color:#fff4}
+#overlay p{width:100%;text-align:center;color:#fff;text-shadow:0 1px 3px #000;font-size:14px}
+</style>
+<div id="overlay">
+  <p id="ovMsg">Tap the floor or a table to place it. Tap and drag to move it.</p>
+  <button data-a="left">Rotate left</button><button data-a="right">Rotate right</button>
+  <button data-a="small">Smaller</button><button data-a="big">Bigger</button>
+  <button data-a="reset">Reset size</button><button data-a="exit">Exit</button>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {DRACOLoader} from 'three/addons/loaders/DRACOLoader.js';
+import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {unzipSync} from 'fflate';
+import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js';
+
+const $ = id => document.getElementById(id);
+const say = (t, err) => { const s = $('status'); s.textContent = t; s.classList.toggle('err', !!err); const o = $('ovMsg'); if (o && inAR) o.textContent = t; };
+const mb = n => (n / 1048576).toFixed(1) + ' MB';
+const store = {get:k=>{try{return localStorage.getItem(k)||''}catch{return ''}}, set:(k,v)=>{try{localStorage.setItem(k,v)}catch{}}};
+
+let inAR = false, model = null, raw = null, baseScale = 1, userScale = 1, mixer = null;
+
+const view = $('view');
+const renderer = new THREE.WebGLRenderer({antialias:true, alpha:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.enabled = true;
+renderer.xr.enabled = true;
+view.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 200);
+camera.position.set(0.6, 0.45, 0.9);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.target.set(0, 0.1, 0);
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x5a5a66, 2.2));
+const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+scene.add(sun, sun.target);
+const grid = new THREE.GridHelper(2, 20, 0x666a75, 0x33363f);
+scene.add(grid);
+
+const holder = new THREE.Group();
+holder.visible = false;
+scene.add(holder);
+const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({opacity: 0.35}));
+shadow.receiveShadow = true;
+shadow.position.y = 0.0005;
+holder.add(shadow);
+
+const reticle = new THREE.Mesh(new THREE.RingGeometry(0.06, 0.08, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({color: 0xf2b231}));
+reticle.matrixAutoUpdate = false;
+reticle.visible = false;
+scene.add(reticle);
+
+function fitSun(){
+  const r = raw ? Math.max(raw.x, raw.y, raw.z) * holder.scale.x : 0.5;
+  const c = sun.shadow.camera, e = Math.max(r * 1.5, 0.3);
+  c.left = c.bottom = -e; c.right = c.top = e; c.near = 0.01; c.far = r * 10 + 5; c.updateProjectionMatrix();
+  sun.target.position.copy(holder.position);
+  sun.position.copy(holder.position).add(new THREE.Vector3(r * 1.2 + 0.5, r * 3 + 1.5, r * 1.5 + 0.6));
+}
+
+function resize(){
+  if (renderer.xr.isPresenting) return;
+  const w = view.clientWidth, h = view.clientHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+const ro = new ResizeObserver(resize); ro.observe(view);
+
+const manager = new THREE.LoadingManager();
+const loader = new GLTFLoader(manager);
+const draco = new DRACOLoader();
+draco.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/libs/draco/gltf/');
+loader.setDRACOLoader(draco);
+loader.setMeshoptDecoder(MeshoptDecoder);
+let urlMap = null;
+manager.setURLModifier(u => {
+  if (!urlMap || u.startsWith('data:') || u.startsWith('blob:')) return u;
+  let k = u; try { k = decodeURIComponent(u); } catch {}
+  k = k.replace(/^\.\//, '');
+  return urlMap.get(k) || urlMap.get(k.split('/').pop()) || u;
+});
+
+const mime = n => ({png:'image/png', jpg:'image/jpeg', jpeg:'image/jpeg', webp:'image/webp', ktx2:'image/ktx2', bin:'application/octet-stream'})[n.split('.').pop().toLowerCase()] || 'application/octet-stream';
+
+function parse(data, map){
+  urlMap = map || null;
+  return new Promise((res, rej) => loader.parse(data, '', res, e => rej(e instanceof Error ? e : new Error('That file could not be read as a 3D model')))).finally(() => {
+    if (map) for (const u of new Set(map.values())) URL.revokeObjectURL(u);
+    urlMap = null;
+  });
+}
+
+function fromZip(u8){
+  const files = unzipSync(u8);
+  const names = Object.keys(files).filter(n => !n.endsWith('/') && !n.startsWith('__MACOSX'));
+  const main = names.find(n => /\.glb$/i.test(n)) || names.find(n => /\.gltf$/i.test(n));
+  if (!main) throw new Error('No .glb or .gltf file inside that zip');
+  if (/\.glb$/i.test(main)) return parse(files[main].slice().buffer);
+  const dir = main.includes('/') ? main.slice(0, main.lastIndexOf('/') + 1) : '';
+  const map = new Map();
+  for (const n of names) {
+    if (n === main) continue;
+    const u = URL.createObjectURL(new Blob([files[n]], {type: mime(n)}));
+    map.set(n.startsWith(dir) ? n.slice(dir.length) : n, u);
+    const base = n.split('/').pop();
+    if (!map.has(base)) map.set(base, u);
+  }
+  return parse(new TextDecoder().decode(files[main]), map);
+}
+
+function fromBuffer(buf, name = ''){
+  const u8 = new Uint8Array(buf);
+  if (u8[0] === 0x50 && u8[1] === 0x4b) return fromZip(u8);
+  if (/\.gltf$/i.test(name) || u8[0] === 0x7b) return parse(new TextDecoder().decode(u8));
+  return parse(buf);
+}
+
+async function getBuffer(url, opts, label){
+  const r = await fetch(url, opts);
+  if (!r.ok) throw new Error(label + ' failed (' + r.status + ')');
+  const total = +r.headers.get('content-length') || 0;
+  if (!r.body) return r.arrayBuffer();
+  const rd = r.body.getReader(), parts = [];
+  let got = 0;
+  for (;;) {
+    const {done, value} = await rd.read();
+    if (done) break;
+    parts.push(value); got += value.length;
+    say(label + ': ' + mb(got) + (total ? ' of ' + mb(total) : ''));
+  }
+  const out = new Uint8Array(got); let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out.buffer;
+}
+
+async function fromSketchfab(link, token){
+  const m = link.match(/([0-9a-f]{32})/i);
+  if (!m) throw new Error("Couldn't find a model ID in that link. Copy the link from the model's page.");
+  if (!token) throw new Error('Paste your Sketchfab API token first.');
+  say('Asking Sketchfab for the download…');
+  let r;
+  try { r = await fetch('https://api.sketchfab.com/v3/models/' + m[1] + '/download', {headers: {Authorization: 'Token ' + token}}); }
+  catch { throw new Error("Couldn't reach Sketchfab. Check your connection, or download the model and open the file instead."); }
+  if (r.status === 401) throw new Error('Sketchfab rejected that token. Copy it again from your API settings.');
+  if (r.status === 403 || r.status === 404) throw new Error("That model can't be downloaded. Look for one with a Download button.");
+  if (!r.ok) throw new Error('Sketchfab said no (' + r.status + ').');
+  const j = await r.json();
+  const f = j.glb || j.gltf;
+  if (!f?.url) throw new Error('Sketchfab gave no download for that model.');
+  return fromBuffer(await getBuffer(f.url, {}, 'Downloading'), '');
+}
+
+function dispose(o){
+  o.traverse(n => {
+    n.geometry?.dispose?.();
+    for (const m of [].concat(n.material || [])) { for (const v of Object.values(m)) v?.isTexture && v.dispose(); m.dispose?.(); }
+  });
+}
+
+function setModel(gltf, label){
+  if (model) { holder.remove(model); dispose(model); }
+  mixer = null;
+  model = gltf.scene || gltf.scenes?.[0];
+  if (!model) throw new Error('That file has no scene in it.');
+  model.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
+  holder.scale.setScalar(1); holder.position.set(0, 0, 0); holder.rotation.set(0, 0, 0);
+  model.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(model);
+  if (box.isEmpty()) throw new Error('That model looks empty.');
+  const c = box.getCenter(new THREE.Vector3());
+  model.position.sub(new THREE.Vector3(c.x, box.min.y, c.z));
+  raw = box.getSize(new THREE.Vector3());
+  holder.add(model);
+  shadow.scale.set(Math.max(raw.x, raw.z) * 3, 1, Math.max(raw.x, raw.z) * 3);
+  if (gltf.animations?.length) { mixer = new THREE.AnimationMixer(model); mixer.clipAction(gltf.animations[0]).play(); }
+  holder.visible = true;
+  $('empty').style.display = 'none';
+  userScale = 1;
+  applySize(true);
+  say('Loaded ' + label + '. ' + (arOK ? 'Hit Enter AR when ready.' : ''));
+  updateAR();
+}
+
+function applySize(reframe){
+  if (!raw) return;
+  const mode = $('mode').value, cm = parseFloat($('cm').value) || 30;
+  $('cm').disabled = mode === 'native';
+  baseScale = mode === 'long' ? cm / 100 / Math.max(raw.x, raw.y, raw.z) : mode === 'height' ? cm / 100 / raw.y : 1;
+  holder.scale.setScalar(baseScale * userScale);
+  showDims();
+  if (reframe) frame();
+}
+
+function showDims(){
+  if (!raw) return;
+  const s = holder.scale.x * 100, f = v => v < 10 ? v.toFixed(1) : Math.round(v);
+  $('dims').textContent = f(raw.x * s) + ' × ' + f(raw.y * s) + ' × ' + f(raw.z * s) + ' cm';
+}
+
+function frame(){
+  const s = holder.scale.x, r = Math.max(raw.x, raw.y, raw.z) * s;
+  controls.target.set(0, raw.y * s / 2, 0);
+  camera.position.set(r * 1.3, r * 0.9 + raw.y * s * 0.5, r * 1.7);
+  camera.near = r / 100; camera.far = r * 100; camera.updateProjectionMatrix();
+  grid.scale.setScalar(Math.max(r * 1.5, 0.3) / 2);
+  fitSun();
+}
+
+async function run(job, label){
+  for (const b of document.querySelectorAll('aside button')) b.disabled = true;
+  try { setModel(await job(), label); }
+  catch (e) { console.error(e); say(e.message || 'Something went wrong loading that model.', true); }
+  finally { for (const b of document.querySelectorAll('aside button')) b.disabled = false; updateAR(); }
+}
+
+$('sfToken').value = store.get('sfToken');
+$('sfLink').value = store.get('sfLink');
+$('sfGo').addEventListener('click', () => {
+  const link = $('sfLink').value.trim(), tok = $('sfToken').value.trim();
+  store.set('sfToken', tok); store.set('sfLink', link);
+  run(() => fromSketchfab(link, tok), 'the Sketchfab model');
+});
+$('file').addEventListener('change', e => {
+  const f = e.target.files[0];
+  if (f) { say('Reading ' + f.name + '…'); run(async () => fromBuffer(await f.arrayBuffer(), f.name), f.name); }
+});
+$('urlGo').addEventListener('click', () => {
+  const u = $('url').value.trim();
+  if (!u) return say('Paste a link to a .glb file first.', true);
+  run(async () => fromBuffer(await getBuffer(u, {}, 'Downloading'), u.split('?')[0]), 'that model');
+});
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => {
+  e.preventDefault();
+  const f = e.dataTransfer?.files?.[0];
+  if (f) run(async () => fromBuffer(await f.arrayBuffer(), f.name), f.name);
+});
+
+const presets = [['PS5 Slim', 'long', 36], ['DualSense', 'long', 16], ['Turntable', 'long', 42], ['Pot plant', 'height', 60]];
+$('chips').innerHTML = presets.map((p, i) => `<button data-i="${i}">${p[0]} · ${p[2]} cm</button>`).join('');
+$('chips').addEventListener('click', e => {
+  const p = presets[e.target.dataset?.i];
+  if (!p) return;
+  $('mode').value = p[1]; $('cm').value = p[2]; userScale = 1; applySize(true);
+});
+$('mode').addEventListener('change', () => { userScale = 1; applySize(true); });
+$('cm').addEventListener('input', () => { userScale = 1; applySize(true); });
+
+const MAT = {
+  gloss: new THREE.MeshStandardMaterial({color: 0xf3f3f1, roughness: 0.28}),
+  matte: new THREE.MeshStandardMaterial({color: 0xe9e9e6, roughness: 0.75}),
+  core: new THREE.MeshStandardMaterial({color: 0x121316, roughness: 0.45}),
+  black: new THREE.MeshStandardMaterial({color: 0x17181b, roughness: 0.6}),
+  pad: new THREE.MeshStandardMaterial({color: 0x24262b, roughness: 0.35}),
+  light: new THREE.MeshStandardMaterial({color: 0x3d7bff, emissive: 0x2f6bff, emissiveIntensity: 2}),
+};
+const box = (w, h, d, r, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 3, r), m); o.position.set(x, y, z); return o; };
+const cyl = (r, h, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 24), m); o.position.set(x, y, z); return o; };
+
+function makePS5(stand){
+  const W = 0.358, H = 0.08, D = 0.216;
+  const c = new THREE.Group();
+  c.add(box(W - 0.008, 0.036, D - 0.01, 0.004, MAT.core, 0, H / 2, 0));
+  c.add(box(W, 0.022, D, 0.009, MAT.gloss, 0, H - 0.011, 0));
+  c.add(box(W, 0.022, D, 0.009, MAT.matte, 0, 0.011, 0));
+  c.add(box(0.13, 0.002, 0.002, 0.0008, MAT.light, -0.06, H / 2 + 0.006, D / 2 - 0.004));
+  c.add(box(0.012, 0.005, 0.002, 0.0008, MAT.black, 0.11, H / 2 - 0.004, D / 2 - 0.004));
+  c.add(box(0.012, 0.005, 0.002, 0.0008, MAT.black, 0.128, H / 2 - 0.004, D / 2 - 0.004));
+  const g = new THREE.Group();
+  if (stand) {
+    c.rotation.z = Math.PI / 2;
+    c.position.set(H / 2, W / 2 + 0.012, 0);
+    g.add(cyl(0.07, 0.012, MAT.gloss, 0, 0.006, 0));
+    g.add(c);
+  } else {
+    c.position.y = 0.004;
+    for (const [x, z] of [[-0.15, -0.08], [0.15, -0.08], [-0.15, 0.08], [0.15, 0.08]]) g.add(cyl(0.008, 0.004, MAT.black, x, 0.002, z));
+    g.add(c);
+  }
+  g.userData.item = true;
+  return g;
+}
+
+function padShape(){
+  const s = new THREE.Shape();
+  s.moveTo(-60, 32); s.lineTo(60, 32); s.quadraticCurveTo(80, 30, 80, 10); s.lineTo(78, -30);
+  s.quadraticCurveTo(76, -58, 60, -58); s.quadraticCurveTo(46, -58, 42, -42); s.lineTo(36, -22);
+  s.lineTo(-36, -22); s.lineTo(-42, -42); s.quadraticCurveTo(-46, -58, -60, -58);
+  s.quadraticCurveTo(-76, -58, -78, -30); s.lineTo(-80, 10); s.quadraticCurveTo(-80, 30, -60, 32);
+  const geo = new THREE.ExtrudeGeometry(s, {depth: 28, bevelEnabled: true, bevelThickness: 7, bevelSize: 6, bevelSegments: 4, curveSegments: 10});
+  geo.rotateX(-Math.PI / 2); geo.translate(0, 7, 0); geo.scale(0.001, 0.001, 0.001);
+  return geo;
+}
+let padGeo = null;
+function makePad(white){
+  padGeo = padGeo || padShape();
+  const g = new THREE.Group();
+  const body = white ? MAT.matte : MAT.black, top = 0.042;
+  g.add(new THREE.Mesh(padGeo, body));
+  g.add(box(0.052, 0.004, 0.03, 0.0015, white ? MAT.gloss : MAT.pad, 0, top, -0.014));
+  if (white) g.add(box(0.07, 0.003, 0.03, 0.001, MAT.core, 0, top - 0.0005, 0.014));
+  for (const x of [-0.028, 0.028]) g.add(box(0.002, 0.002, 0.024, 0.0008, MAT.light, x, top + 0.001, -0.014));
+  for (const x of [-0.022, 0.022]) { g.add(cyl(0.006, 0.008, MAT.core, x, top + 0.004, 0.018)); g.add(cyl(0.009, 0.003, MAT.pad, x, top + 0.009, 0.018)); }
+  for (const [dx, dz] of [[0, -0.01], [0, 0.01], [-0.01, 0], [0.01, 0]]) {
+    g.add(cyl(0.004, 0.004, MAT.pad, -0.058 + dx, top + 0.002, -0.004 + dz));
+    g.add(cyl(0.0045, 0.004, white ? MAT.gloss : MAT.pad, 0.058 + dx, top + 0.002, -0.004 + dz));
+  }
+  g.add(cyl(0.004, 0.003, white ? MAT.gloss : MAT.pad, 0, top + 0.001, 0.02));
+  g.userData.item = true;
+  return g;
+}
+
+function buildSet(stand, colours){
+  const root = new THREE.Group();
+  const con = makePS5(stand);
+  const a = makePad(true), b = makePad(colours === 'ww');
+  if (stand) {
+    con.position.set(-0.12, 0, 0);
+    a.position.set(0.04, 0, 0.06); a.rotation.y = 0.25;
+    b.position.set(0.22, 0, 0.04); b.rotation.y = -0.2;
+  } else {
+    a.position.set(-0.1, 0, 0.2); a.rotation.y = 0.15;
+    b.position.set(0.1, 0, 0.21); b.rotation.y = -0.12;
+  }
+  root.add(con, a, b);
+  root.userData.set = true;
+  return root;
+}
+
+function loadSet(keepPlace){
+  const stand = $('conPose').value === 'stand', col = $('padSet').value;
+  const pos = holder.position.clone(), rot = holder.rotation.y, wasPlaced = inAR && placed;
+  $('mode').value = 'native';
+  setModel({scene: buildSet(stand, col)}, 'the PS5 Slim set');
+  if (keepPlace && wasPlaced) { holder.position.copy(pos); holder.rotation.y = rot; holder.visible = true; }
+  else if (inAR && !placed) holder.visible = false;
+}
+$('setGo').addEventListener('click', () => loadSet(false));
+$('conPose').addEventListener('change', () => loadSet(true));
+$('padSet').addEventListener('change', () => loadSet(true));
+
+let arOK = false;
+function updateAR(){
+  const b = $('ar');
+  b.disabled = !arOK || !model;
+  b.textContent = !arOK ? (window.isSecureContext ? 'AR not available on this device' : 'AR needs an https:// page') : model ? 'Enter AR' : 'Load a model first';
+}
+if (navigator.xr) navigator.xr.isSessionSupported('immersive-ar').then(ok => { arOK = ok; updateAR(); }).catch(updateAR);
+else updateAR();
+
+let session = null, viewerSrc = null, transientSrc = null, placed = false, drag = null, lastVp = null;
+const srcs = new Map(), hits = new Map(), prevBtn = new WeakMap();
+const tmpQ = new THREE.Quaternion(), up = new THREE.Vector3();
+
+function flatPose(t){
+  tmpQ.set(t.orientation.x, t.orientation.y, t.orientation.z, t.orientation.w);
+  return up.set(0, 1, 0).applyQuaternion(tmpQ).y > 0.75;
+}
+
+function onSources(e){
+  for (const s of e.removed || []) { srcs.get(s)?.cancel(); srcs.delete(s); }
+  for (const s of e.added || []) {
+    if (s.targetRayMode !== 'tracked-pointer') continue;
+    session.requestHitTestSource({space: s.targetRaySpace}).then(h => srcs.set(s, h)).catch(() => {});
+  }
+}
+
+function faceUser(p){
+  const cam = renderer.xr.getCamera();
+  const cp = new THREE.Vector3().setFromMatrixPosition(cam.matrixWorld);
+  holder.rotation.y = Math.atan2(cp.x - p.x, cp.z - p.z);
+}
+
+const caster = new THREE.Raycaster();
+function setRay(pose){
+  const t = pose.transform, q = t.orientation;
+  caster.ray.origin.set(t.position.x, t.position.y, t.position.z);
+  caster.ray.direction.set(0, 0, -1).applyQuaternion(tmpQ.set(q.x, q.y, q.z, q.w)).normalize();
+}
+const items = () => model ? model.children.filter(c => c.userData.item) : [];
+const itemOf = o => { while (o && !o.userData.item) o = o.parent; return o || holder; };
+
+function onSelStart(e){
+  const s = e.inputSource, ref = renderer.xr.getReferenceSpace();
+  const rp = e.frame?.getPose(s.targetRaySpace, ref);
+  if (rp) setRay(rp);
+  if (!placed) {
+    const t = hits.get(s) || (s.targetRayMode !== 'tracked-pointer' ? lastVp : null);
+    if (t) holder.position.set(t.position.x, t.position.y, t.position.z);
+    else if (rp) caster.ray.at(0.7, holder.position);
+    else { say('Aim at a table or the floor until you see the yellow ring.'); return; }
+    faceUser(holder.position);
+    holder.visible = true; placed = true; reticle.visible = false;
+    say('Placed. Point at one piece to grab just that, or at empty space to move it all.');
+  }
+  let obj = holder;
+  if (rp) { const h = caster.intersectObjects(items(), true)[0]; if (h) obj = itemOf(h.object); }
+  const wp = obj.getWorldPosition(new THREE.Vector3());
+  drag = {src: s, obj, dist: rp ? Math.max(0.15, wp.distanceTo(caster.ray.origin)) : 0.7};
+}
+function onSelEnd(e){ if (drag && e.inputSource === drag.src) drag = null; }
+
+async function startAR(){
+  try {
+    session = await navigator.xr.requestSession('immersive-ar', {requiredFeatures: ['hit-test'], optionalFeatures: ['dom-overlay', 'local-floor'], domOverlay: {root: $('overlay')}});
+  } catch (e) { say("Couldn't start AR: " + (e.message || e), true); return; }
+  renderer.xr.setReferenceSpaceType('local');
+  await renderer.xr.setSession(session);
+  inAR = true; placed = false; drag = null; userScale = 1; applySize();
+  holder.visible = false; grid.visible = false; controls.enabled = false;
+  if (session.domOverlayState) $('overlay').classList.add('on');
+  try { viewerSrc = await session.requestHitTestSource({space: await session.requestReferenceSpace('viewer')}); } catch {}
+  session.requestHitTestSourceForTransientInput?.({profile: 'generic-touchscreen'}).then(h => transientSrc = h).catch(() => {});
+  session.addEventListener('inputsourceschange', onSources);
+  onSources({added: [...session.inputSources]});
+  session.addEventListener('selectstart', onSelStart);
+  session.addEventListener('selectend', onSelEnd);
+  session.addEventListener('end', () => {
+    inAR = false; session = null; viewerSrc = transientSrc = null; drag = null; lastVp = null;
+    for (const h of srcs.values()) h.cancel?.();
+    srcs.clear(); hits.clear();
+    $('overlay').classList.remove('on');
+    reticle.visible = false; grid.visible = true; controls.enabled = true;
+    holder.position.set(0, 0, 0); holder.rotation.set(0, 0, 0); holder.visible = !!model;
+    userScale = 1; applySize(true); resize();
+    say('Back from AR.');
+  });
+  say('Aim at a table or the floor, then pull the trigger or pinch to place it.');
+}
+$('ar').addEventListener('click', startAR);
+
+$('overlay').addEventListener('click', e => {
+  const a = e.target.dataset?.a;
+  if (!a) return;
+  if (a === 'exit') return session?.end();
+  if (a === 'left') holder.rotation.y += Math.PI / 4;
+  if (a === 'right') holder.rotation.y -= Math.PI / 4;
+  if (a === 'small') userScale /= 1.15;
+  if (a === 'big') userScale *= 1.15;
+  if (a === 'reset') userScale = 1;
+  holder.scale.setScalar(baseScale * userScale); showDims();
+});
+$('overlay').addEventListener('beforexrselect', e => e.preventDefault());
+
+const clock = new THREE.Clock();
+const target = new THREE.Vector3();
+renderer.setAnimationLoop((t, frame) => {
+  const dt = Math.min(clock.getDelta(), 0.1);
+  mixer?.update(dt);
+  if (inAR && frame) {
+    const ref = renderer.xr.getReferenceSpace();
+    hits.clear();
+    for (const [s, h] of srcs) {
+      const p = frame.getHitTestResults(h)[0]?.getPose(ref);
+      if (p && flatPose(p.transform)) hits.set(s, p.transform);
+    }
+    if (transientSrc) for (const r of frame.getHitTestResultsForTransientInput(transientSrc)) {
+      const p = r.results[0]?.getPose(ref);
+      if (p && flatPose(p.transform)) hits.set(r.inputSource, p.transform);
+    }
+    if (viewerSrc) {
+      const p = frame.getHitTestResults(viewerSrc)[0]?.getPose(ref);
+      if (p && flatPose(p.transform)) lastVp = p.transform;
+    }
+    if (!placed) {
+      let show = null;
+      for (const s of session.inputSources) if (hits.has(s) && (!show || s.handedness === 'right')) show = hits.get(s);
+      show = show || (srcs.size ? null : lastVp);
+      reticle.visible = !!show;
+      if (show) reticle.matrix.fromArray(show.matrix);
+    } else if (drag) {
+      const h = hits.get(drag.src);
+      let tgt = null;
+      if (h) tgt = target.set(h.position.x, h.position.y, h.position.z);
+      else { const rp = frame.getPose(drag.src.targetRaySpace, ref); if (rp) { setRay(rp); tgt = caster.ray.at(drag.dist, target); } }
+      if (tgt) drag.obj.position.lerp(drag.obj.parent.worldToLocal(tgt.clone()), 0.45);
+    }
+    for (const s of session.inputSources) {
+      const g = s.gamepad;
+      if (!g || !placed) continue;
+      const x = g.axes[2] ?? 0, y = g.axes[3] ?? 0;
+      const turn = drag && drag.obj !== holder ? drag.obj : holder;
+      if (Math.abs(x) > 0.15) turn.rotation.y -= x * dt * 2.2;
+      if (Math.abs(y) > 0.25) userScale = Math.min(20, Math.max(0.05, userScale * Math.exp(-y * dt * 0.9)));
+      const a = !!g.buttons[4]?.pressed, b = !!g.buttons[5]?.pressed, was = prevBtn.get(s) || {};
+      if (a && !was.a) { userScale = 1; faceUser(holder.position); }
+      if (b && !was.b && model?.userData.set) {
+        $('padSet').value = $('padSet').value === 'ww' ? 'wb' : 'ww';
+        drag = null; loadSet(true);
+        say($('padSet').value === 'ww' ? 'Two white controllers' : 'White and black controllers');
+      }
+      prevBtn.set(s, {a, b});
+      holder.scale.setScalar(baseScale * userScale);
+    }
+    fitSun();
+  } else {
+    controls.update();
+  }
+  renderer.render(scene, camera);
+});
+loadSet(false);
+resize();
+</script>
+</body>
+</html>
