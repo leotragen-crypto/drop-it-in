@@ -152,6 +152,7 @@ label{font-size:14px;color:var(--mute);display:grid;gap:4px}
   <button data-a="reset">Reset size</button><button data-a="exit">Exit</button>
 </div>
 
+<script>addEventListener("error",e=>{const s=document.getElementById("status");if(s)s.textContent="ERR "+e.message+" @"+(e.filename||"").split("/").pop()+":"+e.lineno});addEventListener("unhandledrejection",e=>{const s=document.getElementById("status");if(s)s.textContent="REJ "+(e.reason&&e.reason.message||e.reason)})</script>
 <script type="module">
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
@@ -160,6 +161,9 @@ import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {unzipSync} from 'fflate';
 import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+import {TessellateModifier} from 'three/addons/modifiers/TessellateModifier.js';
+import {mergeVertices} from 'three/addons/utils/BufferGeometryUtils.js';
 
 const $ = id => document.getElementById(id);
 const say = (t, err) => { const s = $('status'); s.textContent = t; s.classList.toggle('err', !!err); const o = $('ovMsg'); if (o && inAR) o.textContent = t; };
@@ -183,8 +187,10 @@ const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.target.set(0, 0.1, 0);
 
-scene.add(new THREE.HemisphereLight(0xffffff, 0x5a5a66, 2.2));
-const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.9;
+scene.add(new THREE.HemisphereLight(0xffffff, 0x5a5a66, 0.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6);
 sun.castShadow = true;
 sun.shadow.mapSize.set(1024, 1024);
 scene.add(sun, sun.target);
@@ -401,65 +407,180 @@ $('mode').addEventListener('change', () => { userScale = 1; applySize(true); });
 $('cm').addEventListener('input', () => { userScale = 1; applySize(true); });
 
 const MAT = {
-  gloss: new THREE.MeshStandardMaterial({color: 0xf3f3f1, roughness: 0.28}),
-  matte: new THREE.MeshStandardMaterial({color: 0xe9e9e6, roughness: 0.75}),
-  core: new THREE.MeshStandardMaterial({color: 0x121316, roughness: 0.45}),
-  black: new THREE.MeshStandardMaterial({color: 0x17181b, roughness: 0.6}),
-  pad: new THREE.MeshStandardMaterial({color: 0x24262b, roughness: 0.35}),
-  light: new THREE.MeshStandardMaterial({color: 0x3d7bff, emissive: 0x2f6bff, emissiveIntensity: 2}),
+  matte: new THREE.MeshPhysicalMaterial({color: 0xf2f2ef, roughness: 0.55, clearcoat: 0.15}),
+  gloss: new THREE.MeshPhysicalMaterial({color: 0xf6f6f4, roughness: 0.18, clearcoat: 0.8, clearcoatRoughness: 0.12}),
+  core: new THREE.MeshPhysicalMaterial({color: 0x0e0f12, roughness: 0.35, clearcoat: 0.6, clearcoatRoughness: 0.2}),
+  black: new THREE.MeshStandardMaterial({color: 0x2b2d33, roughness: 0.7}),
+  blackGloss: new THREE.MeshPhysicalMaterial({color: 0x101114, roughness: 0.3, clearcoat: 0.6}),
+  rubber: new THREE.MeshStandardMaterial({color: 0x1b1c20, roughness: 0.9}),
+  padCentreDark: new THREE.MeshStandardMaterial({color: 0x0c0c0e, roughness: 0.5}),
+  hole: new THREE.MeshBasicMaterial({color: 0x050506}),
+  grey: new THREE.MeshStandardMaterial({color: 0x9a9da4, roughness: 0.4, metalness: 0.2}),
+  padWhite: new THREE.MeshPhysicalMaterial({color: 0xf1f1ee, roughness: 0.6, clearcoat: 0.1}),
+  padBlack: new THREE.MeshStandardMaterial({color: 0x111215, roughness: 0.55}),
+  light: new THREE.MeshStandardMaterial({color: 0x4f86ff, emissive: 0x3d73ff, emissiveIntensity: 2.2}),
 };
-const box = (w, h, d, r, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 3, r), m); o.position.set(x, y, z); return o; };
-const cyl = (r, h, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 24), m); o.position.set(x, y, z); return o; };
+const box = (w, h, d, r, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 3, Math.min(r, w / 2.01, h / 2.01, d / 2.01)), m); o.position.set(x, y, z); return o; };
+const cyl = (r, h, m, x = 0, y = 0, z = 0, seg = 32) => { const o = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, seg), m); o.position.set(x, y, z); return o; };
+const mm = v => v / 1000;
+
+function shapeFrom(pts){
+  const s = new THREE.Shape();
+  s.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) {
+    const p = pts[i];
+    if (p.length === 4) s.quadraticCurveTo(p[0], p[1], p[2], p[3]); else s.lineTo(p[0], p[1]);
+  }
+  return s;
+}
+function extrudeXY(pts, depth, bevel, mat){
+  const g = new THREE.ExtrudeGeometry(shapeFrom(pts), {depth, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 5, curveSegments: 24});
+  g.translate(0, 0, -depth / 2); g.scale(0.001, 0.001, 0.001); g.computeVertexNormals();
+  return new THREE.Mesh(g, mat);
+}
+function extrudePlan(pts, height, bevel, mat){
+  const g = new THREE.ExtrudeGeometry(shapeFrom(pts.map(p => p.map((c, i) => i % 2 ? -c : c))), {depth: height, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 6, curveSegments: 28});
+  g.rotateX(-Math.PI / 2); g.translate(0, bevel, 0); g.scale(0.001, 0.001, 0.001); g.computeVertexNormals();
+  return new THREE.Mesh(g, mat);
+}
 
 function makePS5(stand){
-  const W = 0.358, H = 0.08, D = 0.216;
+  const W = 358, D = 216, hw = W / 2, hd = D / 2;
   const c = new THREE.Group();
-  c.add(box(W - 0.008, 0.036, D - 0.01, 0.004, MAT.core, 0, H / 2, 0));
-  c.add(box(W, 0.022, D, 0.009, MAT.gloss, 0, H - 0.011, 0));
-  c.add(box(W, 0.022, D, 0.009, MAT.matte, 0, 0.011, 0));
-  c.add(box(0.13, 0.002, 0.002, 0.0008, MAT.light, -0.06, H / 2 + 0.006, D / 2 - 0.004));
-  c.add(box(0.012, 0.005, 0.002, 0.0008, MAT.black, 0.11, H / 2 - 0.004, D / 2 - 0.004));
-  c.add(box(0.012, 0.005, 0.002, 0.0008, MAT.black, 0.128, H / 2 - 0.004, D / 2 - 0.004));
+  const lowTop = x => x < 10 ? 24 : x > 62 ? 7 : 24 - 17 * (1 - Math.cos(Math.PI * (x - 10) / 52)) / 2;
+  const prof = [];
+  for (let x = -hw + 2; x <= hw - 2; x += 4) prof.push([x, lowTop(x)]);
+  c.add(extrudeXY([[-hw + 4, 0], [hw - 4, 0], [hw - 4, 7], ...prof.slice().reverse().map(([x, y]) => [x, y])], D - 8, 4, MAT.matte));
+  const corePts = [...prof.map(([x, y]) => [x, y - 2]), [hw - 6, 60], [-hw + 6, 60]];
+  const core = extrudeXY(corePts, D - 22, 3, MAT.core);
+  core.position.z = -mm(4); c.add(core);
+  const seam = z => 8 + 26 * (z + hd) / D + 6 * Math.sin(Math.PI * (z + hd) / D);
+  const left = [], right = [];
+  for (let z = -hd; z <= hd + 0.1; z += 12) { left.push([seam(z) - 2.4, z]); right.push([seam(z) + 2.4, z]); }
+  const capL = [[-hw + 8, -hd + 8], ...left.slice(1, -1), [-hw + 8, hd - 8]];
+  const capR = [...right.slice(1, -1), [hw - 8, hd - 8], [hw - 8, -hd + 8]];
+  const zf = p => p.map(([x, z]) => [x, z]);
+  const top1 = extrudePlan([[-hw + 8, -hd + 8], [left[0][0], -hd + 8], ...left.slice(1, -1), [left[left.length - 1][0], hd - 8], [-hw + 8, hd - 8]], 22, 6, MAT.matte);
+  const top2 = extrudePlan([[right[0][0], -hd + 8], [hw - 8, -hd + 8], [hw - 8, hd - 8], [right[right.length - 1][0], hd - 8], ...right.slice(1, -1).reverse()], 22, 6, MAT.matte);
+  top1.position.y = top2.position.y = mm(50); c.add(top1, top2);
+  const seamStrip = extrudePlan([...left.slice(1, -1).map(([x, z]) => [x + 0.2, z]), ...right.slice(1, -1).reverse().map(([x, z]) => [x - 0.2, z])], 26.2, 0, MAT.core);
+  seamStrip.position.y = mm(58); c.add(seamStrip);
+  c.add(box(mm(150), mm(2.2), mm(1.5), mm(0.7), MAT.light, mm(-95), mm(47), mm(hd - 11.8)));
+  c.add(box(mm(105), mm(2.4), mm(3), mm(1), MAT.hole, mm(-112), mm(12), mm(hd - 0.8)));
+  for (const x of [-150, -137]) c.add(box(mm(8.5), mm(3.2), mm(2), mm(1.4), MAT.hole, mm(x), mm(41), mm(hd - 12.6)));
+  for (const x of [-60, -30]) c.add(box(mm(12), mm(1.6), mm(1.5), mm(0.6), MAT.grey, mm(x), mm(30), mm(hd - 12.4)));
+  for (let i = 0; i < 28; i++) c.add(box(mm(3), mm(26), mm(1.5), mm(0.5), MAT.hole, mm(-150 + i * 7.5), mm(40), mm(-hd + 3.4)));
+  for (const [x, w] of [[118, 16], [140, 9], [156, 12]]) c.add(box(mm(w), mm(7), mm(2), mm(1), MAT.hole, mm(x), mm(36), mm(-hd + 3.4)));
   const g = new THREE.Group();
   if (stand) {
     c.rotation.z = Math.PI / 2;
-    c.position.set(H / 2, W / 2 + 0.012, 0);
-    g.add(cyl(0.07, 0.012, MAT.gloss, 0, 0.006, 0));
-    g.add(c);
-  } else {
-    c.position.y = 0.004;
-    for (const [x, z] of [[-0.15, -0.08], [0.15, -0.08], [-0.15, 0.08], [0.15, 0.08]]) g.add(cyl(0.008, 0.004, MAT.black, x, 0.002, z));
-    g.add(c);
+    c.position.set(mm(42), mm(hw + 12), 0);
+    g.add(cyl(mm(75), mm(8), MAT.matte, 0, mm(4), 0, 64));
+    g.add(cyl(mm(70), mm(1), MAT.core, 0, mm(8.3), 0, 64));
   }
+  g.add(c);
   g.userData.item = true;
   return g;
 }
 
-function padShape(){
-  const s = new THREE.Shape();
-  s.moveTo(-60, 32); s.lineTo(60, 32); s.quadraticCurveTo(80, 30, 80, 10); s.lineTo(78, -30);
-  s.quadraticCurveTo(76, -58, 60, -58); s.quadraticCurveTo(46, -58, 42, -42); s.lineTo(36, -22);
-  s.lineTo(-36, -22); s.lineTo(-42, -42); s.quadraticCurveTo(-46, -58, -60, -58);
-  s.quadraticCurveTo(-76, -58, -78, -30); s.lineTo(-80, 10); s.quadraticCurveTo(-80, 30, -60, 32);
-  const geo = new THREE.ExtrudeGeometry(s, {depth: 28, bevelEnabled: true, bevelThickness: 7, bevelSize: 6, bevelSegments: 4, curveSegments: 10});
-  geo.rotateX(-Math.PI / 2); geo.translate(0, 7, 0); geo.scale(0.001, 0.001, 0.001);
-  return geo;
+const half = [[0, 0], [44, 0], [62, 2, 73, 6], [79, 13, 81, 25], [81, 44], [78, 66, 72, 85], [67, 98, 59, 106], [53, 109, 46, 104], [41, 96, 36, 84], [31, 76, 20, 73], [0, 72]];
+const mirrorX = pts => pts.slice().reverse().map(p => p.length === 4 ? [-p[2], p[3]] : [-p[0], p[1]]);
+function expand(pts){
+  const out = [];
+  for (const p of pts) out.push(p);
+  return out;
 }
-let padGeo = null;
-function makePad(white){
-  padGeo = padGeo || padShape();
-  const g = new THREE.Group();
-  const body = white ? MAT.matte : MAT.black, top = 0.042;
-  g.add(new THREE.Mesh(padGeo, body));
-  g.add(box(0.052, 0.004, 0.03, 0.0015, white ? MAT.gloss : MAT.pad, 0, top, -0.014));
-  if (white) g.add(box(0.07, 0.003, 0.03, 0.001, MAT.core, 0, top - 0.0005, 0.014));
-  for (const x of [-0.028, 0.028]) g.add(box(0.002, 0.002, 0.024, 0.0008, MAT.light, x, top + 0.001, -0.014));
-  for (const x of [-0.022, 0.022]) { g.add(cyl(0.006, 0.008, MAT.core, x, top + 0.004, 0.018)); g.add(cyl(0.009, 0.003, MAT.pad, x, top + 0.009, 0.018)); }
-  for (const [dx, dz] of [[0, -0.01], [0, 0.01], [-0.01, 0], [0.01, 0]]) {
-    g.add(cyl(0.004, 0.004, MAT.pad, -0.058 + dx, top + 0.002, -0.004 + dz));
-    g.add(cyl(0.0045, 0.004, white ? MAT.gloss : MAT.pad, 0.058 + dx, top + 0.002, -0.004 + dz));
+function outline(){
+  const r = half, l = [];
+  for (let i = r.length - 1; i > 0; i--) {
+    const p = r[i], prev = r[i - 1];
+    const end = prev.length === 4 ? [prev[2], prev[3]] : prev;
+    l.push(p.length === 4 ? [-p[0], p[1], -end[0], end[1]] : [-end[0], end[1]]);
   }
-  g.add(cyl(0.004, 0.003, white ? MAT.gloss : MAT.pad, 0, top + 0.001, 0.02));
+  return [...r, ...l];
+}
+const blackSplit = [[36, 31], [44, 37, 46, 50], [48, 70], [50, 84, 55, 100], [58, 107]];
+function bendPad(mesh){
+  let geo = new TessellateModifier(0.005, 8).modify(mesh.geometry);
+  geo.deleteAttribute('normal'); geo.deleteAttribute('uv');
+  geo = mergeVertices(geo, 1e-6);
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const z = p.getZ(i) * 1000, y = p.getY(i) * 1000, x = p.getX(i) * 1000;
+    p.setY(i, (y + padLift(x, z, y)) / 1000);
+  }
+  geo.computeVertexNormals();
+  mesh.geometry = geo;
+}
+const padLift = (x, z, y) => -Math.max(0, z - 50) * 0.42 - y * 0.3 * Math.min(1, Math.max(0, z - 55) / 50) + 6 * Math.cos(Math.min(Math.abs(x) / 84, 1) * Math.PI / 2) * Math.max(0, y / 38) - 3 * Math.max(0, 1 - z / 25) * Math.max(0, y / 38);
+function buildPadShell(){
+  const H = 26, B = 6;
+  const wingPts = [[0, 0], [52, 0], [68, 1, 75, 5], [80, 10, 81, 22], [81, 44], [78, 66, 72, 85], [67, 98, 59, 106], [53, 109, 50, 107.5],
+    [51, 99, 49, 84], [48, 64], [46, 42, 28, 31], [-28, 31], [-46, 42, -48, 64], [-51, 99, -50, 107.5], [-53, 109, -59, 106], [-67, 98, -72, 85], [-78, 66, -81, 44], [-81, 22], [-80, 10, -75, 5], [-68, 1, -52, 0]];
+  const centrePts = [[-28, 31], [28, 31], [46, 42, 48, 64], [49, 84, 51, 99], [50, 107.5], [48, 107, 46, 104], [41, 96, 36, 84], [31, 76, 20, 73], [0, 72],
+    [-20, 73, -31, 76], [-36, 84, -41, 96], [-48, 107, -50, 107.5], [-51, 99, -49, 84], [-48, 64], [-46, 42, -28, 31]];
+  const wing = extrudePlan(wingPts, H, B, MAT.matte), centre = extrudePlan(centrePts, H, B, MAT.core);
+  for (const m of [wing, centre]) bendPad(m);
+  return {wing, centre, top: H + 2 * B};
+}
+let padParts = null;
+const symTex = {};
+function symbol(kind, white){
+  const k = kind + white;
+  if (symTex[k]) return symTex[k];
+  const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+  const x = cv.getContext('2d');
+  x.fillStyle = white ? '#f0f0ee' : '#17181b'; x.fillRect(0, 0, 128, 128);
+  x.strokeStyle = white ? '#8c8f96' : '#a9acb3'; x.lineWidth = 9; x.lineCap = 'round'; x.lineJoin = 'round';
+  x.beginPath();
+  if (kind === 't') { x.moveTo(64, 36); x.lineTo(92, 84); x.lineTo(36, 84); x.closePath(); }
+  if (kind === 'o') x.arc(64, 64, 26, 0, Math.PI * 2);
+  if (kind === 'x') { x.moveTo(42, 42); x.lineTo(86, 86); x.moveTo(86, 42); x.lineTo(42, 86); }
+  if (kind === 's') x.rect(40, 40, 48, 48);
+  x.stroke();
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
+  return symTex[k] = t;
+}
+function topY(x, z, base){ return base + padLift(x, z, base); }
+function makePad(white){
+  padParts = padParts || buildPadShell();
+  const g = new THREE.Group();
+  const T = padParts.top;
+  const wingMat = white ? MAT.padWhite : MAT.black, centreMat = white ? MAT.padBlack : MAT.padCentreDark;
+  g.add(new THREE.Mesh(padParts.wing.geometry, wingMat), new THREE.Mesh(padParts.centre.geometry, centreMat));
+  const put = (o, x, z, lift) => { o.position.set(mm(x), mm(topY(x, z, T) + lift), mm(z)); g.add(o); return o; };
+  put(box(mm(54), mm(3), mm(30), mm(1.4), white ? MAT.gloss : MAT.blackGloss, 0, 0, 0), 0, 16, 0.2);
+  for (const s of [-1, 1]) {
+    put(box(mm(1.6), mm(1.4), mm(27), mm(0.6), MAT.light, 0, 0, 0), s * 28.4, 16, 0.1);
+    put(box(mm(3.2), mm(2), mm(8), mm(1.5), MAT.rubber, 0, 0, 0), s * 35, 6, 0.6).rotation.y = s * 0.5;
+    const stick = new THREE.Group();
+    stick.add(cyl(mm(12.5), mm(2), MAT.rubber, 0, mm(0), 0, 40));
+    stick.add(cyl(mm(5), mm(8), MAT.rubber, 0, mm(4), 0, 20));
+    const capm = new THREE.Mesh(new THREE.CylinderGeometry(mm(9.6), mm(8.8), mm(4.5), 40), MAT.rubber);
+    capm.position.y = mm(9.5); stick.add(capm);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(mm(8.6), mm(1.1), 10, 40).rotateX(Math.PI / 2), MAT.rubber);
+    ring.position.y = mm(11.7); stick.add(ring);
+    put(stick, s * 22, 54, 0);
+  }
+  for (const [dx, dz, ry] of [[0, -8, 0], [0, 8, Math.PI], [-8, 0, Math.PI / 2], [8, 0, -Math.PI / 2]]) {
+    const a = box(mm(7.2), mm(2.6), mm(9), mm(1.4), white ? MAT.gloss : MAT.blackGloss, 0, 0, 0);
+    a.rotation.y = ry; put(a, -51 + dx, 31 + dz, 1);
+  }
+  for (const [kind, dx, dz] of [['t', 0, -9.5], ['x', 0, 9.5], ['s', -9.5, 0], ['o', 9.5, 0]]) {
+    const side = white ? MAT.gloss : MAT.blackGloss;
+    const top = new THREE.MeshPhysicalMaterial({map: symbol(kind, white), roughness: 0.25, clearcoat: 0.6});
+    const b = new THREE.Mesh(new THREE.CylinderGeometry(mm(4.6), mm(4.8), mm(3), 32), [side, top, side]);
+    b.rotation.y = Math.PI; put(b, 51 + dx, 31 + dz, 1.3);
+  }
+  for (let i = 0; i < 6; i++) put(cyl(mm(0.8), mm(0.6), MAT.hole, 0, 0, 0, 10), -6.25 + i * 2.5, 37, 0.1);
+  put(cyl(mm(4.2), mm(1.6), MAT.blackGloss), 0, 61, 0.6);
+  put(box(mm(10), mm(1.6), mm(3), mm(1.4), white ? MAT.matte : MAT.grey), 0, 69, 0.6);
+  for (const s of [-1, 1]) {
+    const l1 = box(mm(26), mm(8), mm(6), mm(3), MAT.blackGloss);
+    l1.position.set(mm(s * 52), mm(T - 9), mm(-7)); l1.rotation.y = -s * 0.12; g.add(l1);
+    const l2 = box(mm(24), mm(15), mm(16), mm(5), MAT.padBlack);
+    l2.position.set(mm(s * 54), mm(T - 24), mm(-9)); l2.rotation.set(0.5, -s * 0.12, 0); g.add(l2);
+  }
   g.userData.item = true;
   return g;
 }
@@ -469,23 +590,40 @@ function buildSet(stand, colours){
   const con = makePS5(stand);
   const a = makePad(true), b = makePad(colours === 'ww');
   if (stand) {
-    con.position.set(-0.12, 0, 0);
-    a.position.set(0.04, 0, 0.06); a.rotation.y = 0.25;
-    b.position.set(0.22, 0, 0.04); b.rotation.y = -0.2;
+    con.position.set(-0.13, 0, 0);
+    a.position.set(0.03, 0, 0.05); a.rotation.y = 0.25;
+    b.position.set(0.21, 0, 0.03); b.rotation.y = -0.2;
   } else {
-    a.position.set(-0.1, 0, 0.2); a.rotation.y = 0.15;
-    b.position.set(0.1, 0, 0.21); b.rotation.y = -0.12;
+    a.position.set(-0.1, 0, 0.2); a.rotation.y = 0.12;
+    b.position.set(0.1, 0, 0.2); b.rotation.y = -0.1;
   }
   root.add(con, a, b);
   root.userData.set = true;
   return root;
+}
+const qs = new URLSearchParams(location.search);
+function camView(v){
+  const s = holder.scale.x, w = raw.x * s, h = raw.y * s, d = raw.z * s, r = Math.max(w, h, d) * 1.6;
+  const t = new THREE.Vector3(0, h / 2, 0);
+  const dir = {front: [0, 0.05, 1], back: [0, 0.05, -1], left: [-1, 0.05, 0], right: [1, 0.05, 0], top: [0, 1, 0.001], iso: [0.8, 0.7, 1], low: [0.5, 0.15, 1], photo: [-0.55, 0.42, 1]}[v] || [0.8, 0.7, 1];
+  camera.position.copy(t).add(new THREE.Vector3(...dir).normalize().multiplyScalar(r));
+  controls.target.copy(t); camera.near = r / 200; camera.far = r * 50; camera.updateProjectionMatrix();
+  grid.visible = qs.get('grid') === '1';
+  if (qs.get('bg')) scene.background = new THREE.Color('#' + qs.get('bg'));
+  $('dims').style.display = $('status').style.display = 'none';
+}
+function buildOnly(which){
+  const r = new THREE.Group();
+  r.add(which === 'ps5' ? makePS5(false) : which === 'stand' ? makePS5(true) : makePad(which !== 'padb'));
+  r.userData.set = true;
+  return r;
 }
 
 function loadSet(keepPlace){
   const stand = $('conPose').value === 'stand', col = $('padSet').value;
   const pos = holder.position.clone(), rot = holder.rotation.y, wasPlaced = inAR && placed;
   $('mode').value = 'native';
-  setModel({scene: buildSet(stand, col)}, 'the PS5 Slim set');
+  setModel({scene: qs.get('only') ? buildOnly(qs.get('only')) : buildSet(stand, col)}, 'the PS5 Slim set');
   if (keepPlace && wasPlaced) { holder.position.copy(pos); holder.rotation.y = rot; holder.visible = true; }
   else if (inAR && !placed) holder.visible = false;
 }
@@ -653,6 +791,7 @@ renderer.setAnimationLoop((t, frame) => {
   renderer.render(scene, camera);
 });
 loadSet(false);
+if (qs.get('cam')) camView(qs.get('cam'));
 resize();
 </script>
 </body>

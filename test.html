@@ -410,9 +410,10 @@ const MAT = {
   matte: new THREE.MeshPhysicalMaterial({color: 0xf2f2ef, roughness: 0.55, clearcoat: 0.15}),
   gloss: new THREE.MeshPhysicalMaterial({color: 0xf6f6f4, roughness: 0.18, clearcoat: 0.8, clearcoatRoughness: 0.12}),
   core: new THREE.MeshPhysicalMaterial({color: 0x0e0f12, roughness: 0.35, clearcoat: 0.6, clearcoatRoughness: 0.2}),
-  black: new THREE.MeshStandardMaterial({color: 0x15161a, roughness: 0.62}),
+  black: new THREE.MeshStandardMaterial({color: 0x2b2d33, roughness: 0.7}),
   blackGloss: new THREE.MeshPhysicalMaterial({color: 0x101114, roughness: 0.3, clearcoat: 0.6}),
   rubber: new THREE.MeshStandardMaterial({color: 0x1b1c20, roughness: 0.9}),
+  padCentreDark: new THREE.MeshStandardMaterial({color: 0x0c0c0e, roughness: 0.5}),
   hole: new THREE.MeshBasicMaterial({color: 0x050506}),
   grey: new THREE.MeshStandardMaterial({color: 0x9a9da4, roughness: 0.4, metalness: 0.2}),
   padWhite: new THREE.MeshPhysicalMaterial({color: 0xf1f1ee, roughness: 0.6, clearcoat: 0.1}),
@@ -462,7 +463,7 @@ function makePS5(stand){
   const top1 = extrudePlan([[-hw + 8, -hd + 8], [left[0][0], -hd + 8], ...left.slice(1, -1), [left[left.length - 1][0], hd - 8], [-hw + 8, hd - 8]], 22, 6, MAT.matte);
   const top2 = extrudePlan([[right[0][0], -hd + 8], [hw - 8, -hd + 8], [hw - 8, hd - 8], [right[right.length - 1][0], hd - 8], ...right.slice(1, -1).reverse()], 22, 6, MAT.matte);
   top1.position.y = top2.position.y = mm(50); c.add(top1, top2);
-  const seamStrip = extrudePlan([...left.slice(1, -1).map(([x, z]) => [x + 0.2, z]), ...right.slice(1, -1).reverse().map(([x, z]) => [x - 0.2, z])], 25.5, 0, MAT.core);
+  const seamStrip = extrudePlan([...left.slice(1, -1).map(([x, z]) => [x + 0.2, z]), ...right.slice(1, -1).reverse().map(([x, z]) => [x - 0.2, z])], 26.2, 0, MAT.core);
   seamStrip.position.y = mm(58); c.add(seamStrip);
   c.add(box(mm(150), mm(2.2), mm(1.5), mm(0.7), MAT.light, mm(-95), mm(47), mm(hd - 11.8)));
   c.add(box(mm(105), mm(2.4), mm(3), mm(1), MAT.hole, mm(-112), mm(12), mm(hd - 0.8)));
@@ -473,9 +474,9 @@ function makePS5(stand){
   const g = new THREE.Group();
   if (stand) {
     c.rotation.z = Math.PI / 2;
-    c.position.set(mm(41), mm(hw + 14), 0);
-    g.add(extrudePlan([[-60, -60], [60, -60], [60, 60], [-60, 60]], 4, 6, MAT.matte));
-    g.add(box(mm(30), mm(12), mm(150), mm(4), MAT.matte, 0, mm(14), 0));
+    c.position.set(mm(42), mm(hw + 12), 0);
+    g.add(cyl(mm(75), mm(8), MAT.matte, 0, mm(4), 0, 64));
+    g.add(cyl(mm(70), mm(1), MAT.core, 0, mm(8.3), 0, 64));
   }
   g.add(c);
   g.userData.item = true;
@@ -511,14 +512,13 @@ function bendPad(mesh){
   geo.computeVertexNormals();
   mesh.geometry = geo;
 }
-const padLift = (x, z, y) => -Math.max(0, z - 50) * 0.42 - y * 0.3 * Math.min(1, Math.max(0, z - 55) / 50) + 3.5 * Math.cos(Math.min(Math.abs(x) / 82, 1) * Math.PI / 2) * Math.max(0, y / 38);
+const padLift = (x, z, y) => -Math.max(0, z - 50) * 0.42 - y * 0.3 * Math.min(1, Math.max(0, z - 55) / 50) + 6 * Math.cos(Math.min(Math.abs(x) / 84, 1) * Math.PI / 2) * Math.max(0, y / 38) - 3 * Math.max(0, 1 - z / 25) * Math.max(0, y / 38);
 function buildPadShell(){
   const H = 26, B = 6;
-  const wingPts = [[0, 0], [52, 0], [68, 1, 75, 5], [80, 10, 81, 22], [81, 44], [78, 66, 72, 85], [67, 98, 59, 106], [58.5, 106.8],
-    [55, 100, 50, 84], [48, 64], [46, 42, 28, 31], [-28, 31], [-46, 42, -48, 64], [-50, 84, -55, 100], [-58.5, 106.8],
-    [-59, 106], [-67, 98, -72, 85], [-78, 66, -81, 44], [-81, 22], [-80, 10, -75, 5], [-68, 1, -52, 0]];
-  const centrePts = [[-28, 31], [28, 31], [46, 42, 48, 64], [50, 84, 55, 100], [58.5, 106.8], [53, 109, 46, 104], [41, 96, 36, 84], [31, 76, 20, 73], [0, 72],
-    [-20, 73, -31, 76], [-36, 84, -41, 96], [-46, 104, -53, 109], [-58.5, 106.8], [-55, 100, -50, 84], [-48, 64], [-46, 42, -28, 31]];
+  const wingPts = [[0, 0], [52, 0], [68, 1, 75, 5], [80, 10, 81, 22], [81, 44], [78, 66, 72, 85], [67, 98, 59, 106], [53, 109, 50, 107.5],
+    [51, 99, 49, 84], [48, 64], [46, 42, 28, 31], [-28, 31], [-46, 42, -48, 64], [-51, 99, -50, 107.5], [-53, 109, -59, 106], [-67, 98, -72, 85], [-78, 66, -81, 44], [-81, 22], [-80, 10, -75, 5], [-68, 1, -52, 0]];
+  const centrePts = [[-28, 31], [28, 31], [46, 42, 48, 64], [49, 84, 51, 99], [50, 107.5], [48, 107, 46, 104], [41, 96, 36, 84], [31, 76, 20, 73], [0, 72],
+    [-20, 73, -31, 76], [-36, 84, -41, 96], [-48, 107, -50, 107.5], [-51, 99, -49, 84], [-48, 64], [-46, 42, -28, 31]];
   const wing = extrudePlan(wingPts, H, B, MAT.matte), centre = extrudePlan(centrePts, H, B, MAT.core);
   for (const m of [wing, centre]) bendPad(m);
   return {wing, centre, top: H + 2 * B};
@@ -546,7 +546,7 @@ function makePad(white){
   padParts = padParts || buildPadShell();
   const g = new THREE.Group();
   const T = padParts.top;
-  const wingMat = white ? MAT.padWhite : MAT.black, centreMat = white ? MAT.padBlack : MAT.rubber;
+  const wingMat = white ? MAT.padWhite : MAT.black, centreMat = white ? MAT.padBlack : MAT.padCentreDark;
   g.add(new THREE.Mesh(padParts.wing.geometry, wingMat), new THREE.Mesh(padParts.centre.geometry, centreMat));
   const put = (o, x, z, lift) => { o.position.set(mm(x), mm(topY(x, z, T) + lift), mm(z)); g.add(o); return o; };
   put(box(mm(54), mm(3), mm(30), mm(1.4), white ? MAT.gloss : MAT.blackGloss, 0, 0, 0), 0, 16, 0.2);
