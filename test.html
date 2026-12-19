@@ -162,6 +162,8 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {unzipSync} from 'fflate';
 import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+import {TessellateModifier} from 'three/addons/modifiers/TessellateModifier.js';
+import {mergeVertices} from 'three/addons/utils/BufferGeometryUtils.js';
 
 const $ = id => document.getElementById(id);
 const say = (t, err) => { const s = $('status'); s.textContent = t; s.classList.toggle('err', !!err); const o = $('ovMsg'); if (o && inAR) o.textContent = t; };
@@ -413,6 +415,8 @@ const MAT = {
   rubber: new THREE.MeshStandardMaterial({color: 0x1b1c20, roughness: 0.9}),
   hole: new THREE.MeshBasicMaterial({color: 0x050506}),
   grey: new THREE.MeshStandardMaterial({color: 0x9a9da4, roughness: 0.4, metalness: 0.2}),
+  padWhite: new THREE.MeshPhysicalMaterial({color: 0xf1f1ee, roughness: 0.6, clearcoat: 0.1}),
+  padBlack: new THREE.MeshStandardMaterial({color: 0x111215, roughness: 0.55}),
   light: new THREE.MeshStandardMaterial({color: 0x4f86ff, emissive: 0x3d73ff, emissiveIntensity: 2.2}),
 };
 const box = (w, h, d, r, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 3, Math.min(r, w / 2.01, h / 2.01, d / 2.01)), m); o.position.set(x, y, z); return o; };
@@ -451,14 +455,16 @@ function makePS5(stand){
   core.position.z = -mm(4); c.add(core);
   const seam = z => 8 + 26 * (z + hd) / D + 6 * Math.sin(Math.PI * (z + hd) / D);
   const left = [], right = [];
-  for (let z = -hd; z <= hd + 0.1; z += 12) { left.push([seam(z) - 1.6, z]); right.push([seam(z) + 1.6, z]); }
+  for (let z = -hd; z <= hd + 0.1; z += 12) { left.push([seam(z) - 2.4, z]); right.push([seam(z) + 2.4, z]); }
   const capL = [[-hw + 8, -hd + 8], ...left.slice(1, -1), [-hw + 8, hd - 8]];
   const capR = [...right.slice(1, -1), [hw - 8, hd - 8], [hw - 8, -hd + 8]];
   const zf = p => p.map(([x, z]) => [x, z]);
-  const top1 = extrudePlan([[-hw + 8, -hd + 8], [left[0][0], -hd + 8], ...left.slice(1, -1), [left[left.length - 1][0], hd - 8], [-hw + 8, hd - 8]], 14, 8, MAT.matte);
-  const top2 = extrudePlan([[right[0][0], -hd + 8], [hw - 8, -hd + 8], [hw - 8, hd - 8], [right[right.length - 1][0], hd - 8], ...right.slice(1, -1).reverse()], 14, 8, MAT.gloss);
-  top1.position.y = top2.position.y = mm(54); c.add(top1, top2);
-  c.add(box(mm(150), mm(2.2), mm(1.5), mm(0.7), MAT.light, mm(-95), mm(59), mm(hd - 11.8)));
+  const top1 = extrudePlan([[-hw + 8, -hd + 8], [left[0][0], -hd + 8], ...left.slice(1, -1), [left[left.length - 1][0], hd - 8], [-hw + 8, hd - 8]], 22, 6, MAT.matte);
+  const top2 = extrudePlan([[right[0][0], -hd + 8], [hw - 8, -hd + 8], [hw - 8, hd - 8], [right[right.length - 1][0], hd - 8], ...right.slice(1, -1).reverse()], 22, 6, MAT.matte);
+  top1.position.y = top2.position.y = mm(50); c.add(top1, top2);
+  const seamStrip = extrudePlan([...left.slice(1, -1).map(([x, z]) => [x + 0.2, z]), ...right.slice(1, -1).reverse().map(([x, z]) => [x - 0.2, z])], 25.5, 0, MAT.core);
+  seamStrip.position.y = mm(58); c.add(seamStrip);
+  c.add(box(mm(150), mm(2.2), mm(1.5), mm(0.7), MAT.light, mm(-95), mm(47), mm(hd - 11.8)));
   c.add(box(mm(105), mm(2.4), mm(3), mm(1), MAT.hole, mm(-112), mm(12), mm(hd - 0.8)));
   for (const x of [-150, -137]) c.add(box(mm(8.5), mm(3.2), mm(2), mm(1.4), MAT.hole, mm(x), mm(41), mm(hd - 12.6)));
   for (const x of [-60, -30]) c.add(box(mm(12), mm(1.6), mm(1.5), mm(0.6), MAT.grey, mm(x), mm(30), mm(hd - 12.4)));
@@ -493,27 +499,28 @@ function outline(){
   return [...r, ...l];
 }
 const blackSplit = [[36, 31], [44, 37, 46, 50], [48, 70], [50, 84, 55, 100], [58, 107]];
-function bendPad(geo, top){
+function bendPad(mesh){
+  let geo = new TessellateModifier(0.005, 8).modify(mesh.geometry);
+  geo.deleteAttribute('normal'); geo.deleteAttribute('uv');
+  geo = mergeVertices(geo, 1e-6);
   const p = geo.attributes.position;
   for (let i = 0; i < p.count; i++) {
     const z = p.getZ(i) * 1000, y = p.getY(i) * 1000, x = p.getX(i) * 1000;
-    let dy = 0;
-    if (z > 58) dy -= (z - 58) * 0.42 * (1 - y / 60);
-    if (z > 58) dy -= (z - 58) * 0.18;
-    dy += 3.5 * Math.cos(Math.min(Math.abs(x) / 82, 1) * Math.PI / 2) * (y / top);
-    p.setY(i, (y + dy) / 1000);
+    p.setY(i, (y + padLift(x, z, y)) / 1000);
   }
   geo.computeVertexNormals();
+  mesh.geometry = geo;
 }
+const padLift = (x, z, y) => -Math.max(0, z - 50) * 0.42 - y * 0.3 * Math.min(1, Math.max(0, z - 55) / 50) + 3.5 * Math.cos(Math.min(Math.abs(x) / 82, 1) * Math.PI / 2) * Math.max(0, y / 38);
 function buildPadShell(){
   const H = 26, B = 6;
-  const wingPts = [[0, 0], [44, 0], [62, 2, 73, 6], [79, 13, 81, 25], [81, 44], [78, 66, 72, 85], [67, 98, 59, 106], [58.5, 106.8],
-    [55, 100, 50, 84], [48, 70], [46, 50, 44, 37], [36, 31], [-36, 31], [-44, 37, -46, 50], [-48, 70], [-50, 84, -55, 100], [-58.5, 106.8],
-    [-59, 106], [-67, 98, -72, 85], [-78, 66, -81, 44], [-81, 25], [-79, 13, -73, 6], [-62, 2, -44, 0]];
-  const centrePts = [[-36, 31], [36, 31], [44, 37, 46, 50], [48, 70], [50, 84, 55, 100], [58.5, 106.8], [53, 109, 46, 104], [41, 96, 36, 84], [31, 76, 20, 73], [0, 72],
-    [-20, 73, -31, 76], [-36, 84, -41, 96], [-46, 104, -53, 109], [-58.5, 106.8], [-55, 100, -50, 84], [-48, 70], [-46, 50, -44, 37]];
+  const wingPts = [[0, 0], [52, 0], [68, 1, 75, 5], [80, 10, 81, 22], [81, 44], [78, 66, 72, 85], [67, 98, 59, 106], [58.5, 106.8],
+    [55, 100, 50, 84], [48, 64], [46, 42, 28, 31], [-28, 31], [-46, 42, -48, 64], [-50, 84, -55, 100], [-58.5, 106.8],
+    [-59, 106], [-67, 98, -72, 85], [-78, 66, -81, 44], [-81, 22], [-80, 10, -75, 5], [-68, 1, -52, 0]];
+  const centrePts = [[-28, 31], [28, 31], [46, 42, 48, 64], [50, 84, 55, 100], [58.5, 106.8], [53, 109, 46, 104], [41, 96, 36, 84], [31, 76, 20, 73], [0, 72],
+    [-20, 73, -31, 76], [-36, 84, -41, 96], [-46, 104, -53, 109], [-58.5, 106.8], [-55, 100, -50, 84], [-48, 64], [-46, 42, -28, 31]];
   const wing = extrudePlan(wingPts, H, B, MAT.matte), centre = extrudePlan(centrePts, H, B, MAT.core);
-  for (const m of [wing, centre]) bendPad(m.geometry, H + 2 * B);
+  for (const m of [wing, centre]) bendPad(m);
   return {wing, centre, top: H + 2 * B};
 }
 let padParts = null;
@@ -534,16 +541,12 @@ function symbol(kind, white){
   const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
   return symTex[k] = t;
 }
-function topY(x, z, base){
-  let y = base;
-  if (z > 58) y -= (z - 58) * (0.18 + 0.42 * (1 - base / 60));
-  return y + 3.5 * Math.cos(Math.min(Math.abs(x) / 82, 1) * Math.PI / 2);
-}
+function topY(x, z, base){ return base + padLift(x, z, base); }
 function makePad(white){
   padParts = padParts || buildPadShell();
   const g = new THREE.Group();
   const T = padParts.top;
-  const wingMat = white ? MAT.matte : MAT.black, centreMat = white ? MAT.core : MAT.rubber;
+  const wingMat = white ? MAT.padWhite : MAT.black, centreMat = white ? MAT.padBlack : MAT.rubber;
   g.add(new THREE.Mesh(padParts.wing.geometry, wingMat), new THREE.Mesh(padParts.centre.geometry, centreMat));
   const put = (o, x, z, lift) => { o.position.set(mm(x), mm(topY(x, z, T) + lift), mm(z)); g.add(o); return o; };
   put(box(mm(54), mm(3), mm(30), mm(1.4), white ? MAT.gloss : MAT.blackGloss, 0, 0, 0), 0, 16, 0.2);
@@ -570,13 +573,13 @@ function makePad(white){
     b.rotation.y = Math.PI; put(b, 51 + dx, 31 + dz, 1.3);
   }
   for (let i = 0; i < 6; i++) put(cyl(mm(0.8), mm(0.6), MAT.hole, 0, 0, 0, 10), -6.25 + i * 2.5, 37, 0.1);
-  put(cyl(mm(4.2), mm(1.6), white ? MAT.grey : MAT.blackGloss), 0, 62, 0.6);
+  put(cyl(mm(4.2), mm(1.6), MAT.blackGloss), 0, 61, 0.6);
   put(box(mm(10), mm(1.6), mm(3), mm(1.4), white ? MAT.matte : MAT.grey), 0, 69, 0.6);
   for (const s of [-1, 1]) {
-    const l1 = box(mm(26), mm(8), mm(6), mm(3), white ? MAT.gloss : MAT.blackGloss);
-    l1.position.set(mm(s * 50), mm(T - 13), mm(-2)); l1.rotation.y = -s * 0.12; g.add(l1);
-    const l2 = box(mm(24), mm(15), mm(16), mm(5), white ? MAT.matte : MAT.black);
-    l2.position.set(mm(s * 54), mm(T - 28), mm(-4)); l2.rotation.set(0.35, -s * 0.12, 0); g.add(l2);
+    const l1 = box(mm(26), mm(8), mm(6), mm(3), MAT.blackGloss);
+    l1.position.set(mm(s * 52), mm(T - 9), mm(-7)); l1.rotation.y = -s * 0.12; g.add(l1);
+    const l2 = box(mm(24), mm(15), mm(16), mm(5), MAT.padBlack);
+    l2.position.set(mm(s * 54), mm(T - 24), mm(-9)); l2.rotation.set(0.5, -s * 0.12, 0); g.add(l2);
   }
   g.userData.item = true;
   return g;
@@ -602,7 +605,7 @@ const qs = new URLSearchParams(location.search);
 function camView(v){
   const s = holder.scale.x, w = raw.x * s, h = raw.y * s, d = raw.z * s, r = Math.max(w, h, d) * 1.6;
   const t = new THREE.Vector3(0, h / 2, 0);
-  const dir = {front: [0, 0.05, 1], back: [0, 0.05, -1], left: [-1, 0.05, 0], right: [1, 0.05, 0], top: [0, 1, 0.001], iso: [0.8, 0.7, 1], low: [0.5, 0.15, 1]}[v] || [0.8, 0.7, 1];
+  const dir = {front: [0, 0.05, 1], back: [0, 0.05, -1], left: [-1, 0.05, 0], right: [1, 0.05, 0], top: [0, 1, 0.001], iso: [0.8, 0.7, 1], low: [0.5, 0.15, 1], photo: [-0.55, 0.42, 1]}[v] || [0.8, 0.7, 1];
   camera.position.copy(t).add(new THREE.Vector3(...dir).normalize().multiplyScalar(r));
   controls.target.copy(t); camera.near = r / 200; camera.far = r * 50; camera.updateProjectionMatrix();
   grid.visible = qs.get('grid') === '1';
